@@ -2,11 +2,11 @@ import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { getTask, getTasks, streamChatMessage } from "./api";
-import type { Message, Task, TaskSummary } from "./types";
+import { deleteSchedule, getSchedules, streamChatMessage } from "./api";
+import type { Message, Schedule } from "./types";
 
 const initialAssistantGreeting =
-  "你好，請告訴我你想處理的任務或提醒事項。我可以協助你拆解工作、估算期限、調整規劃，或整理後續進度。";
+  "你好，我可以協助你規劃 schedule、查詢既有預約，或在你確認後建立新的 schedule。你想先規劃哪件事？";
 
 function MarkdownMessage({ content }: { content: string }) {
   return (
@@ -16,67 +16,127 @@ function MarkdownMessage({ content }: { content: string }) {
   );
 }
 
+function formatScheduleTime(schedule: Schedule) {
+  if (!schedule.starts_at) {
+    return "時間未指定";
+  }
+
+  return schedule.ends_at ? `${schedule.starts_at} - ${schedule.ends_at}` : schedule.starts_at;
+}
+
 function App() {
-  const [tasks, setTasks] = useState<TaskSummary[]>([]);
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [messages, setMessages] = useState<Message[]>([
+    {
+      id: 1,
+      role: "assistant",
+      content: initialAssistantGreeting,
+      created_at: new Date().toISOString()
+    }
+  ]);
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [message, setMessage] = useState("");
   const [userName, setUserName] = useState("User");
-  const [managerName, setManagerName] = useState("Manager");
   const [loading, setLoading] = useState(false);
+  const [deletingScheduleId, setDeletingScheduleId] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const [pendingUserMessage, setPendingUserMessage] = useState("");
   const [streamingAssistantMessage, setStreamingAssistantMessage] = useState("");
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const shouldStickToBottomRef = useRef(true);
 
-  async function loadTasks(selectTaskId?: number) {
-    const items = await getTasks();
-    setTasks(items);
-
-    const targetId = selectTaskId ?? selectedTask?.id ?? items[0]?.id;
-    if (targetId) {
-      const detail = await getTask(targetId);
-      setSelectedTask(detail);
-    } else {
-      setSelectedTask(null);
-    }
+  async function loadSchedules() {
+    const items = await getSchedules();
+    setSchedules(items);
   }
 
   useEffect(() => {
-    loadTasks().catch((loadError: Error) => {
+    loadSchedules().catch((loadError: Error) => {
       setError(loadError.message);
     });
   }, []);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!message.trim()) {
+  const displayedMessages = useMemo(() => {
+    if (!streamingAssistantMessage && !loading) {
+      return messages;
+    }
+
+    return [
+      ...messages,
+      {
+        id: -1,
+        role: "assistant" as const,
+        content: streamingAssistantMessage,
+        created_at: new Date().toISOString()
+      }
+    ];
+  }, [messages, loading, streamingAssistantMessage]);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript || !shouldStickToBottomRef.current) {
       return;
     }
 
+    transcript.scrollTop = transcript.scrollHeight;
+  }, [displayedMessages, streamingAssistantMessage]);
+
+  function handleTranscriptScroll() {
+    const transcript = transcriptRef.current;
+    if (!transcript) {
+      return;
+    }
+
+    const distanceFromBottom =
+      transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
+    shouldStickToBottomRef.current = distanceFromBottom < 48;
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!message.trim() || loading) {
+      return;
+    }
+
+    const outgoingMessage = message.trim();
+    const userMessage: Message = {
+      id: Date.now(),
+      role: "user",
+      content: outgoingMessage,
+      created_at: new Date().toISOString()
+    };
+    const nextMessages = [...messages, userMessage];
+
+    setMessages(nextMessages);
+    shouldStickToBottomRef.current = true;
+    setMessage("");
     setLoading(true);
     setError("");
-    const outgoingMessage = message.trim();
-    try {
-      setPendingUserMessage(outgoingMessage);
-      setStreamingAssistantMessage("");
-      setMessage("");
+    setStreamingAssistantMessage("");
 
+    try {
       await streamChatMessage(
         {
           message: outgoingMessage,
-          task_id: selectedTask?.id,
-          user_name: userName,
-          manager_name: managerName
+          history: messages.slice(-12).map((entry) => ({
+            role: entry.role,
+            content: entry.content
+          })),
+          user_name: userName
         },
         {
           onDelta: (delta) => {
             setStreamingAssistantMessage((current) => current + delta);
           },
           onDone: async (response) => {
-            setSelectedTask(response.task);
-            setPendingUserMessage("");
+            const assistantMessage: Message = {
+              id: Date.now() + 1,
+              role: "assistant",
+              content: response.assistant_message,
+              created_at: new Date().toISOString()
+            };
+            setMessages([...nextMessages, assistantMessage]);
             setStreamingAssistantMessage("");
-            await loadTasks(response.task.id);
+            setSchedules(response.schedules);
+            await loadSchedules();
           },
           onError: (detail) => {
             setError(detail);
@@ -84,12 +144,11 @@ function App() {
         }
       );
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "無法送出訊息。");
+      setError(submitError instanceof Error ? submitError.message : "送出訊息失敗");
       setMessage(outgoingMessage);
-      setPendingUserMessage("");
-      setStreamingAssistantMessage("");
     } finally {
       setLoading(false);
+      setStreamingAssistantMessage("");
     }
   }
 
@@ -99,54 +158,35 @@ function App() {
     }
 
     event.preventDefault();
-    if (!message.trim() || loading) {
-      return;
-    }
-
     event.currentTarget.form?.requestSubmit();
   }
 
-  const displayedMessages = useMemo(() => {
-    const baseMessages = selectedTask?.messages ?? [];
-    const transientMessages: Message[] = [];
-
-    if (pendingUserMessage) {
-      transientMessages.push({
-        id: -1,
-        role: "user",
-        content: pendingUserMessage,
-        created_at: new Date().toISOString()
-      });
-    }
-
-    if (loading || streamingAssistantMessage) {
-      transientMessages.push({
-        id: -2,
+  function clearConversation() {
+    shouldStickToBottomRef.current = true;
+    setMessages([
+      {
+        id: Date.now(),
         role: "assistant",
-        content: streamingAssistantMessage,
+        content: initialAssistantGreeting,
         created_at: new Date().toISOString()
-      });
-    }
-
-    return [...baseMessages, ...transientMessages];
-  }, [selectedTask?.messages, pendingUserMessage, loading, streamingAssistantMessage]);
-
-  useEffect(() => {
-    const transcript = transcriptRef.current;
-    if (!transcript) {
-      return;
-    }
-
-    transcript.scrollTop = transcript.scrollHeight;
-  }, [displayedMessages, streamingAssistantMessage, selectedTask?.id]);
-
-  async function handleSelectTask(taskId: number) {
+      }
+    ]);
+    setMessage("");
     setError("");
+    setStreamingAssistantMessage("");
+  }
+
+  async function handleDeleteSchedule(scheduleId: number) {
+    setDeletingScheduleId(scheduleId);
+    setError("");
+
     try {
-      const task = await getTask(taskId);
-      setSelectedTask(task);
-    } catch (selectError) {
-      setError(selectError instanceof Error ? selectError.message : "無法載入任務。");
+      await deleteSchedule(scheduleId);
+      setSchedules((current) => current.filter((schedule) => schedule.id !== scheduleId));
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "刪除 schedule 失敗");
+    } finally {
+      setDeletingScheduleId(null);
     }
   }
 
@@ -154,118 +194,90 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-header">
-          <p className="eyebrow">Task Planner</p>
-          <h1>WebChat Demo</h1>
-          <p className="muted">透過受控的 AI 對話流程，協助你規劃任務、調整安排並追蹤進度。</p>
+          <p className="eyebrow">Schedule Assistant</p>
+          <h1>WebChat</h1>
+          <p className="muted">聊天是暫時的；schedule 會獨立儲存。你可以先規劃，再決定是否建立預約。</p>
         </div>
 
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={() => {
-            setSelectedTask(null);
-            setMessage("");
-            setError("");
-            setPendingUserMessage("");
-            setStreamingAssistantMessage("");
-          }}
-        >
-          新任務
+        <button className="secondary-button" type="button" onClick={clearConversation}>
+          清空聊天
         </button>
 
-        <div className="task-list">
-          {tasks.map((task) => (
-            <button
-              key={task.id}
-              type="button"
-              className={`task-card ${selectedTask?.id === task.id ? "active" : ""}`}
-              onClick={() => handleSelectTask(task.id)}
-            >
-              <span className="task-card-title">{task.title}</span>
-              <span className="task-card-summary">{task.summary}</span>
-              <span className="task-card-meta">
-                {task.status} · {new Date(task.updated_at).toLocaleString()}
-              </span>
-            </button>
+        <div className="schedule-list" aria-label="Schedules">
+          <div className="panel-header compact">
+            <h3>Schedules</h3>
+            <p>{schedules.length ? `${schedules.length} 筆資料` : "目前沒有資料"}</p>
+          </div>
+
+          {schedules.map((schedule) => (
+            <article className="schedule-card" key={schedule.id}>
+              <div className="schedule-card-header">
+                <span className="schedule-title">{schedule.title}</span>
+                <button
+                  aria-label={`刪除 ${schedule.title}`}
+                  className="icon-button danger-button"
+                  disabled={deletingScheduleId === schedule.id}
+                  onClick={() => handleDeleteSchedule(schedule.id)}
+                  title="刪除 schedule"
+                  type="button"
+                >
+                  ×
+                </button>
+              </div>
+              <span className="schedule-time">{formatScheduleTime(schedule)}</span>
+              {schedule.location && <span className="schedule-meta">地點：{schedule.location}</span>}
+              {schedule.participant_name && (
+                <span className="schedule-meta">對象：{schedule.participant_name}</span>
+              )}
+            </article>
           ))}
-          {!tasks.length && <p className="empty-state">目前還沒有任務，先開始一段新對話。</p>}
         </div>
       </aside>
 
       <main className="main-content">
         <section className="hero-panel">
-          <div className="identity-grid">
-            <label>
-              <span>User</span>
-              <input value={userName} onChange={(event) => setUserName(event.target.value)} />
-            </label>
-            <label>
-              <span>Manager</span>
-              <input value={managerName} onChange={(event) => setManagerName(event.target.value)} />
-            </label>
+          <div>
+            <p className="eyebrow">Session Chat</p>
+            <h2>Schedule 規劃助理</h2>
+            <p className="muted">
+              可以請我「規劃一週 schedule」、「查明天有哪些預約」，或「建立週五下午的會議」。
+            </p>
           </div>
 
-          <div className="task-overview">
-            <div>
-              <p className="eyebrow">Current Plan</p>
-              <h2>{selectedTask?.title ?? "開始新的任務規劃"}</h2>
-              <p>
-                {selectedTask?.summary ??
-                  "描述你想處理的任務或提醒事項，助理會持續聚焦在這件事情上。"}
-              </p>
-            </div>
-            {selectedTask && (
-              <div className="overview-meta">
-                <span>狀態：{selectedTask.status}</span>
-                <span>負責人：{selectedTask.owner_name}</span>
-                <span>管理者：{selectedTask.manager_name}</span>
-              </div>
-            )}
-          </div>
+          <label className="identity-field">
+            <span>User</span>
+            <input value={userName} onChange={(event) => setUserName(event.target.value)} />
+          </label>
         </section>
 
-        <section className="workspace-grid">
-          <div className="panel transcript-panel full-width">
-            <div className="panel-header">
-              <h3>Conversation</h3>
-              <p>透過對話定義任務、追問細節，或要求建立提醒。</p>
-            </div>
-
-            <div className="transcript" ref={transcriptRef}>
-              {displayedMessages.length ? (
-                displayedMessages.map((entry) => (
-                  <article key={entry.id} className={`bubble bubble-${entry.role}`}>
-                    <div className="bubble-role">{entry.role}</div>
-                    <MarkdownMessage content={entry.content} />
-                  </article>
-                ))
-              ) : (
-                <>
-                  <article className="bubble bubble-assistant">
-                    <div className="bubble-role">assistant</div>
-                    <MarkdownMessage content={initialAssistantGreeting} />
-                  </article>
-                  <div className="empty-transcript">
-                    範例：建立任務規劃、加入提醒、調整期限，或詢問下一步該做什麼。
-                  </div>
-                </>
-              )}
-            </div>
-
-            <form className="composer" onSubmit={handleSubmit}>
-              <textarea
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                onKeyDown={handleComposerKeyDown}
-                placeholder="例如：我想規劃網站改版任務，並在每個審查節點前提醒我。"
-                rows={4}
-              />
-              <button className="primary-button" type="submit" disabled={loading}>
-                {loading ? "回覆中..." : "送出"}
-              </button>
-            </form>
-            {error && <p className="error-text">{error}</p>}
+        <section className="panel transcript-panel">
+          <div className="panel-header">
+            <h3>Conversation</h3>
+            <p>規劃內容會留在本次聊天；只有明確建立的 schedule 會存到左側列表。</p>
           </div>
+
+          <div className="transcript" ref={transcriptRef} onScroll={handleTranscriptScroll}>
+            {displayedMessages.map((entry) => (
+              <article key={entry.id} className={`bubble bubble-${entry.role}`}>
+                <div className="bubble-role">{entry.role}</div>
+                <MarkdownMessage content={entry.content} />
+              </article>
+            ))}
+          </div>
+
+          <form className="composer" onSubmit={handleSubmit}>
+            <textarea
+              value={message}
+              onChange={(event) => setMessage(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              placeholder="例如：幫我規劃下週的讀書 schedule，或查明天下午有沒有預約..."
+              rows={4}
+            />
+            <button className="primary-button" type="submit" disabled={loading || !message.trim()}>
+              {loading ? "回覆中..." : "送出"}
+            </button>
+          </form>
+          {error && <p className="error-text">{error}</p>}
         </section>
       </main>
     </div>

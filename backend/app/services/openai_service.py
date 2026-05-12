@@ -1,13 +1,12 @@
 import json
 from collections.abc import Iterator
-from datetime import date, timedelta
 
 from openai import OpenAI
 
 from app.core.config import settings
-from app.models import Task
-from app.prompts import CHAT_SYSTEM_PROMPT, PLANNING_SYSTEM_PROMPT, render_task_context
-from app.schemas import PlanningPhase, PlanningResult
+from app.models import Schedule
+from app.prompts import CHAT_SYSTEM_PROMPT, SCHEDULE_EXTRACTION_PROMPT, render_schedule_context
+from app.schemas import ChatTurn, ScheduleAction
 
 
 def _extract_json(text: str) -> dict:
@@ -19,72 +18,101 @@ def _extract_json(text: str) -> dict:
     return json.loads(text)
 
 
-def _normalize_plan_payload(parsed: dict, task: Task | None, user_message: str) -> dict:
-    fallback_title = task.title if task and task.title else "新任務"
-    fallback_goal = task.goal if task and task.goal else user_message.strip()
-    fallback_summary = task.summary if task and task.summary else "任務討論進行中。"
-
-    parsed["assistant_message"] = (
-        parsed.get("assistant_message")
-        or "你好，請告訴我你想處理的任務或提醒事項，我會幫你整理成可執行的安排。"
+def _mock_schedule_action(message: str) -> ScheduleAction:
+    normalized = message.strip()
+    planning_keywords = (
+        "\u898f\u5283",
+        "\u5b89\u6392\u4e00\u4e0b",
+        "\u5e6b\u6211\u6392",
+        "\u600e\u9ebc\u6392",
+        "\u8a08\u756b",
+        "plan",
     )
-    parsed["title"] = parsed.get("title") or fallback_title
-    parsed["summary"] = parsed.get("summary") or fallback_summary
-    parsed["goal"] = parsed.get("goal") or fallback_goal
-    parsed["status"] = parsed.get("status") or (task.status if task else "planning")
-
-    phases = parsed.get("phases")
-    if not isinstance(phases, list):
-        parsed["phases"] = []
-
-    for phase in parsed["phases"]:
-        phase["name"] = phase.get("name") or "未命名階段"
-        phase["description"] = phase.get("description") or "細節待確認。"
-        phase["estimated_days"] = max(0, int(phase.get("estimated_days") or 0))
-        phase["status"] = phase.get("status") or "pending"
-        phase["due_date"] = phase.get("due_date") or None
-
-    return parsed
-
-
-def _mock_plan(message: str, task: Task | None, user_name: str, manager_name: str) -> PlanningResult:
-    base = date.today()
-    title = task.title if task else "示範任務規劃"
-    goal = task.goal if task else message.strip()
-    phases = [
-        PlanningPhase(
-            name="確認範圍",
-            description="確認任務目標、對象、限制條件與完成標準。",
-            estimated_days=2,
-            due_date=(base + timedelta(days=2)).isoformat(),
-        ),
-        PlanningPhase(
-            name="完成初稿",
-            description="先做出可運作的初版，並檢查主要缺口。",
-            estimated_days=4,
-            due_date=(base + timedelta(days=6)).isoformat(),
-        ),
-        PlanningPhase(
-            name="檢討與調整",
-            description="收集管理者回饋、修正問題，並確認下一步。",
-            estimated_days=2,
-            due_date=(base + timedelta(days=8)).isoformat(),
-        ),
-    ]
-    return PlanningResult(
-        assistant_message=(
-            f"已為 {user_name} 與 {manager_name} 建立示範規劃。"
-            "你現在可以再調整任何階段、期限或交付項目。"
-        ),
-        title=title,
-        summary="這是一份未連接即時 OpenAI 回覆時產生的示範任務規劃。",
-        goal=goal,
-        status="planning",
-        phases=phases,
+    create_keywords = (
+        "\u5e6b\u6211\u9810\u7d04",
+        "\u6211\u8981\u9810\u7d04",
+        "\u5b89\u6392",
+        "\u6392\u5b9a",
+        "\u65b0\u589e",
+        "\u5efa\u7acb",
+        "\u8a02",
+    )
+    query_keywords = (
+        "schedule",
+        "\u884c\u7a0b",
+        "\u9810\u7d04",
+        "\u67e5",
+        "\u770b\u770b",
+        "\u6709\u54ea\u4e9b",
+        "\u63d0\u9192",
     )
 
+    if any(keyword in normalized.lower() for keyword in planning_keywords):
+        return ScheduleAction(action="none")
 
-class OpenAIPlanningService:
+    if any(keyword in normalized.lower() for keyword in query_keywords) and any(
+        keyword in normalized for keyword in ("\u67e5", "\u770b\u770b", "\u6709\u54ea\u4e9b")
+    ):
+        return ScheduleAction(action="query")
+
+    if any(keyword in normalized for keyword in create_keywords):
+        return ScheduleAction(
+            action="create",
+            title=normalized[:80],
+            description=normalized,
+        )
+
+    if any(keyword in normalized.lower() for keyword in query_keywords):
+        return ScheduleAction(action="query")
+
+    return ScheduleAction(action="none")
+
+
+def _mock_reply(message: str, schedules: list[Schedule]) -> str:
+    planning_keywords = ("\u898f\u5283", "\u5e6b\u6211\u6392", "\u600e\u9ebc\u6392", "\u8a08\u756b", "plan")
+    if any(keyword in message.lower() for keyword in planning_keywords):
+        return "\n".join(
+            [
+                "\u53ef\u4ee5\uff0c\u6211\u5148\u5e6b\u4f60\u505a\u4e00\u500b\u53ef\u8abf\u6574\u7684 schedule \u8349\u6848\uff1a",
+                "",
+                "1. **\u78ba\u8a8d\u76ee\u6a19\u8207\u7d04\u675f**",
+                "   - \u5148\u91d0\u6e05\u8981\u5b8c\u6210\u7684\u4e8b\u3001\u622a\u6b62\u6642\u9593\u3001\u5fc5\u8981\u53c3\u8207\u8005\u3002",
+                "2. **\u5207\u6210\u6642\u6bb5**",
+                "   - \u628a\u4efb\u52d9\u5206\u6210\u6e96\u5099\u3001\u57f7\u884c\u3001\u6aa2\u67e5\u3001\u7de9\u885d\u56db\u6bb5\u3002",
+                "3. **\u5b89\u6392\u512a\u5148\u9806\u5e8f**",
+                "   - \u5148\u6392\u6709\u4f9d\u8cf4\u95dc\u4fc2\u6216\u96e3\u4ee5\u91cd\u6392\u7684\u6642\u6bb5\u3002",
+                "4. **\u9810\u7559\u7de9\u885d**",
+                "   - \u6bcf\u500b\u91cd\u8981\u7bc0\u9ede\u524d\u9810\u7559 15-30% \u7684\u7de9\u885d\u6642\u9593\u3002",
+                "",
+                "\u4f60\u53ef\u4ee5\u88dc\u4e0a\u65e5\u671f\u3001\u7e3d\u6642\u9577\u3001\u8981\u898f\u5283\u7684\u4e8b\u60c5\uff0c\u6211\u5c31\u80fd\u5e6b\u4f60\u6392\u6210\u66f4\u5177\u9ad4\u7684\u6642\u9593\u8868\u3002",
+            ]
+        )
+
+    if schedules:
+        lines = ["\u6211\u627e\u5230\u9019\u4e9b\u76f8\u95dc\u884c\u7a0b\uff1a"]
+        for schedule in schedules[:5]:
+            time_text = schedule.starts_at or "\u6642\u9593\u672a\u6307\u5b9a"
+            location_text = f"\uff0c\u5730\u9ede\uff1a{schedule.location}" if schedule.location else ""
+            lines.append(f"- **{schedule.title}**: {time_text}{location_text}")
+        lines.append(
+            "\n\u9084\u8981\u6211\u5e6b\u4f60\u7e2e\u5c0f\u689d\u4ef6\u6216\u65b0\u589e\u4e00\u7b46\u9810\u7d04\u55ce\uff1f"
+        )
+        return "\n".join(lines)
+
+    if any(keyword in message for keyword in ("\u9810\u7d04", "\u5b89\u6392", "\u6392\u5b9a")):
+        return (
+            "\u53ef\u4ee5\uff0c\u6211\u53ef\u4ee5\u5e6b\u4f60\u5efa\u7acb\u9810\u7d04\u3002"
+            "\u8acb\u88dc\u4e0a\u65e5\u671f\u3001\u6642\u9593\u3001\u5c0d\u8c61\u6216\u5730\u9ede\uff0c"
+            "\u9019\u6a23\u884c\u7a0b\u6703\u6bd4\u8f03\u5b8c\u6574\u3002"
+        )
+
+    return (
+        "\u53ef\u4ee5\uff0c\u8acb\u544a\u8a34\u6211\u4f60\u60f3\u67e5\u54ea\u4e00\u5929\u3001"
+        "\u54ea\u500b\u4eba\uff0c\u6216\u54ea\u7a2e\u985e\u578b\u7684 schedule\u3002"
+    )
+
+
+class OpenAIChatService:
     def __init__(self) -> None:
         self._client = None
         if settings.openai_api_key:
@@ -93,52 +121,70 @@ class OpenAIPlanningService:
                 base_url=settings.openai_base_url,
             )
 
-    def create_plan(
-        self,
-        *,
-        task: Task | None,
-        user_message: str,
-        user_name: str,
-        manager_name: str,
-    ) -> PlanningResult:
+    def extract_schedule_action(self, *, user_message: str) -> ScheduleAction:
         if self._client is None:
             if settings.allow_mock_openai:
-                return _mock_plan(user_message, task, user_name, manager_name)
+                return _mock_schedule_action(user_message)
             raise RuntimeError("OPENAI_API_KEY is not configured.")
 
-        return self.create_plan_from_assistant_text(
-            task=task,
-            user_message=user_message,
-            assistant_message="",
-            user_name=user_name,
-            manager_name=manager_name,
+        response = self._client.responses.create(
+            model=settings.openai_model,
+            input=[
+                {
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": SCHEDULE_EXTRACTION_PROMPT}],
+                },
+                {
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": user_message}],
+                },
+            ],
+            max_output_tokens=500,
+        )
+
+        return ScheduleAction.model_validate(_extract_json(response.output_text))
+
+    def create_reply(
+        self,
+        *,
+        user_message: str,
+        history: list[ChatTurn],
+        schedules: list[Schedule],
+        user_name: str,
+    ) -> str:
+        return "".join(
+            self.stream_chat(
+                user_message=user_message,
+                history=history,
+                schedules=schedules,
+                user_name=user_name,
+            )
         )
 
     def stream_chat(
         self,
         *,
-        task: Task | None,
         user_message: str,
+        history: list[ChatTurn],
+        schedules: list[Schedule],
         user_name: str,
-        manager_name: str,
     ) -> Iterator[str]:
         if self._client is None:
             if settings.allow_mock_openai:
-                mock_text = (
-                    "你好，我可以協助你處理任務或提醒事項。\n\n"
-                    f"我會先聚焦在「{user_message.strip()}」，"
-                    "並幫你整理成實際可執行的下一步。"
-                )
-                for char in mock_text:
+                for char in _mock_reply(user_message, schedules):
                     yield char
                 return
             raise RuntimeError("OPENAI_API_KEY is not configured.")
 
+        trimmed_history = history[-12:]
+        conversation_lines = [
+            f"{turn.role}: {turn.content}" for turn in trimmed_history if turn.role in {"user", "assistant"}
+        ]
         prompt = (
-            f"User name: {user_name}\n"
-            f"Manager name: {manager_name}\n"
-            f"Existing task context:\n{render_task_context(task)}\n\n"
-            f"User request:\n{user_message}"
+            f"User name: {user_name}\n\n"
+            f"Recent session transcript:\n{chr(10).join(conversation_lines) or 'No prior session messages.'}\n\n"
+            f"Matching schedule records:\n{render_schedule_context(schedules)}\n\n"
+            f"Latest user message:\n{user_message}"
         )
 
         stream = self._client.responses.create(
@@ -161,48 +207,5 @@ class OpenAIPlanningService:
             if event.type == "response.output_text.delta":
                 yield event.delta
 
-    def create_plan_from_assistant_text(
-        self,
-        *,
-        task: Task | None,
-        user_message: str,
-        assistant_message: str,
-        user_name: str,
-        manager_name: str,
-    ) -> PlanningResult:
-        if self._client is None:
-            if settings.allow_mock_openai:
-                return _mock_plan(user_message, task, user_name, manager_name)
-            raise RuntimeError("OPENAI_API_KEY is not configured.")
 
-        prompt = (
-            f"User name: {user_name}\n"
-            f"Manager name: {manager_name}\n"
-            f"Existing task context:\n{render_task_context(task)}\n\n"
-            f"User request:\n{user_message}\n\n"
-            f"Assistant reply to user:\n{assistant_message}"
-        )
-
-        response = self._client.responses.create(
-            model=settings.openai_model,
-            input=[
-                {
-                    "role": "developer",
-                    "content": [{"type": "input_text", "text": PLANNING_SYSTEM_PROMPT}],
-                },
-                {
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": prompt}],
-                },
-            ],
-            max_output_tokens=settings.openai_max_output_tokens,
-        )
-
-        parsed = _extract_json(response.output_text)
-        parsed = _normalize_plan_payload(parsed, task, user_message)
-        if not parsed.get("assistant_message") and assistant_message.strip():
-            parsed["assistant_message"] = assistant_message.strip()
-        return PlanningResult.model_validate(parsed)
-
-
-planning_service = OpenAIPlanningService()
+chat_service = OpenAIChatService()

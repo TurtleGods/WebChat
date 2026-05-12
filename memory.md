@@ -2,7 +2,7 @@
 
 ## Project Summary
 
-This project is a quick demo webchat application for task planning and reminders.
+This project is a quick demo webchat application for schedule lookup and lightweight booking assistance.
 
 Current stack:
 
@@ -14,32 +14,30 @@ Current stack:
 
 ## Current Product Direction
 
-The chat experience is intentionally constrained.
+The app should behave like a pure chat assistant, not a task planner bound to one selected task.
 
 The assistant should:
 
-- greet the user
-- ask what task or reminder they want help with
-- stay focused on that task
 - reply in Traditional Chinese
-- format user-facing responses as readable Markdown
-
-The UI is currently conversation-first. The old phase side panel was removed from the frontend.
+- keep chat history as temporary session context
+- allow the user to clear the visible conversation at any time
+- only create or query schedules when the user asks for booking, scheduling, reminders, or availability
+- summarize relevant schedule results when the user asks about schedules
 
 ## Key Files
 
 ### Backend
 
 - `backend/app/main.py`: FastAPI app entry
-- `backend/app/api/routes/chat.py`: chat endpoints, including streaming
-- `backend/app/api/routes/tasks.py`: task retrieval and update routes
-- `backend/app/prompts.py`: OpenAI system prompts
-- `backend/app/services/openai_service.py`: OpenAI streaming and planning logic
+- `backend/app/api/routes/chat.py`: session-based chat endpoint and streaming endpoint
+- `backend/app/api/routes/schedules.py`: schedule list/create API
+- `backend/app/prompts.py`: OpenAI chat and schedule extraction prompts
+- `backend/app/services/openai_service.py`: OpenAI streaming and schedule intent extraction
 - `backend/app/models.py`: SQLite ORM models
 
 ### Frontend
 
-- `frontend/src/App.tsx`: main conversation UI
+- `frontend/src/App.tsx`: main session chat UI
 - `frontend/src/api.ts`: API and streaming client
 - `frontend/src/styles.css`: app styling
 
@@ -49,26 +47,22 @@ SQLite database location:
 
 - `backend/data/app.db`
 
-Main tables:
+Important tables:
 
-- `tasks`
-- `task_phases`
-- `task_updates`
-- `chat_messages`
-- `reminders`
+- `schedules`
+- legacy tables still present: `tasks`, `task_phases`, `task_updates`, `chat_messages`, `reminders`
 
-Chat history is stored in `chat_messages`.
+Current chat history is kept in frontend state only. It is not loaded from `chat_messages`.
 
 ## Streaming Behavior
 
 Current chat flow:
 
-1. Frontend sends the user message to `/api/chat/stream`
-2. Backend streams assistant text progressively
-3. Frontend renders assistant output incrementally
-4. After stream completion, backend converts that turn into structured task data and stores it
-
-This means the user sees natural conversation first, while SQLite still receives structured task information afterward.
+1. Frontend keeps a temporary transcript in local React state.
+2. Frontend sends the latest user message plus recent session history to `/api/chat/stream`.
+3. Backend detects whether the message should create/query a schedule.
+4. Backend streams assistant text progressively.
+5. Backend returns relevant schedules in the final SSE `done` event.
 
 ## Frontend Behavior
 
@@ -76,7 +70,8 @@ Current conversation behavior:
 
 - conversation area has fixed height
 - conversation auto-scrolls to bottom on new messages
-- user can scroll upward to inspect older messages
+- user can clear the visible conversation with the clear button
+- page reload naturally starts a new transcript
 - `Enter` sends the message
 - `Shift+Enter` inserts a newline
 - Markdown replies are rendered with `react-markdown` and `remark-gfm`
@@ -86,16 +81,15 @@ Current conversation behavior:
 The assistant is currently instructed to:
 
 - always reply in Traditional Chinese
-- avoid English or Simplified Chinese unless explicitly requested
-- present plans as readable Markdown
-- avoid exposing raw internal fields like `status=pending`
+- format user-facing responses as readable Markdown
+- avoid exposing internal JSON or database fields
 
 ## Known Important Notes
 
-- Backend prompt and OpenAI service files had encoding/garbling issues before; they were rewritten cleanly.
-- The frontend no longer shows the phase side panel, but the backend still stores task phases.
+- The old task/phase API remains in the backend for compatibility, but the frontend no longer uses it.
+- The frontend no longer binds chat to a selected task.
 - The backend uses OpenAI on the server side only.
-- If no OpenAI key is configured and `ALLOW_MOCK_OPENAI=true`, the backend returns mock planning behavior.
+- If no OpenAI key is configured and `ALLOW_MOCK_OPENAI=true`, the backend returns mock chat/schedule behavior.
 
 ## Local Commands
 
@@ -123,12 +117,12 @@ If local Python is difficult on Windows, use Docker instead.
 From repo root:
 
 ```powershell
+Copy-Item .env.example .env
 docker compose up --build
 ```
 
 ## Suggested Next Steps
 
-- restart backend after prompt or OpenAI service changes
-- verify new chat turns after prompt changes instead of relying on old stored messages
-- improve prompt output consistency further if plan formatting still drifts
-- decide later whether to expose structured phases again in a better UI
+- verify the backend with a working Python runtime or Docker after copying `.env.example` to `.env`
+- improve schedule extraction to parse exact dates and times more reliably
+- decide whether old task/phase code should be deleted or migrated later

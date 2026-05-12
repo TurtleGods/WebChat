@@ -97,3 +97,22 @@ class Reminder(Base):
     last_error: Mapped[str] = mapped_column(Text, default="")
 
     task: Mapped["Task"] = relationship(back_populates="reminders")
+
+
+class Schedule(Base):
+    __tablename__ = "schedules"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    starts_at: Mapped[str] = mapped_column(String(40), default="")
+    ends_at: Mapped[str] = mapped_column(String(40), default="")
+    location: Mapped[str] = mapped_column(String(200), default="")
+    participant_name: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(40), default="scheduled")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+    )

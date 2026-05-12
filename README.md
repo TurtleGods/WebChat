@@ -1,6 +1,6 @@
 # WebChat Demo
 
-Quick demo project for task planning and phase tracking with:
+Quick demo project for a session-based schedule chat assistant with:
 
 - React frontend
 - FastAPI backend
@@ -9,14 +9,16 @@ Quick demo project for task planning and phase tracking with:
 
 ## What It Does
 
-The app is a constrained project-planning chat experience. A user can:
+The app is a pure chat assistant. The visible conversation is temporary and can be cleared at any time.
 
-- describe a project or task in chat
-- receive a suggested phase plan
-- review and modify phases
-- track phase status and due dates
+The assistant can:
 
-The backend stores tasks, phases, chat messages, and reminder records in SQLite.
+- answer normal schedule questions in chat
+- look up relevant saved schedules
+- help create lightweight booking records when the user asks to schedule or reserve something
+- keep provider secrets on the backend only
+
+The backend stores schedules in SQLite. Chat history is not treated as the product record.
 
 ## Repository Layout
 
@@ -54,6 +56,7 @@ npm run dev
 Build and run both services:
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -64,5 +67,6 @@ Backend API: `http://localhost:8000`
 ## Notes
 
 - The app expects the OpenAI API key only on the backend.
-- If `ALLOW_MOCK_OPENAI=true`, the backend returns deterministic demo plans without calling OpenAI.
+- If `ALLOW_MOCK_OPENAI=true`, the backend returns deterministic mock behavior without calling OpenAI.
 - SQLite database file is created under `backend/data/app.db`.
+- Legacy task and phase endpoints still exist in the backend, but the current frontend uses schedules instead.

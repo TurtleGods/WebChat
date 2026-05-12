@@ -86,11 +86,17 @@ class PhaseReportRequest(BaseModel):
     reported_by: str = "User"
 
 
+class ChatTurn(BaseModel):
+    role: str
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     task_id: int | None = None
     user_name: str = "User"
     manager_name: str = "Manager"
+    history: list[ChatTurn] = Field(default_factory=list)
 
 
 class PlanningPhase(BaseModel):
@@ -110,7 +116,39 @@ class PlanningResult(BaseModel):
     phases: list[PlanningPhase] = Field(default_factory=list)
 
 
+class ScheduleBase(BaseModel):
+    title: str
+    description: str = ""
+    starts_at: str = ""
+    ends_at: str = ""
+    location: str = ""
+    participant_name: str = ""
+    status: str = "scheduled"
+
+
+class ScheduleCreate(ScheduleBase):
+    pass
+
+
+class ScheduleRead(ScheduleBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class ChatResponse(BaseModel):
     assistant_message: str
-    task: TaskRead
-    created_task: bool
+    schedules: list[ScheduleRead] = Field(default_factory=list)
+    created_schedule: bool = False
+
+
+class ScheduleAction(BaseModel):
+    action: str = "none"
+    title: str = ""
+    description: str = ""
+    starts_at: str = ""
+    ends_at: str = ""
+    location: str = ""
+    participant_name: str = ""

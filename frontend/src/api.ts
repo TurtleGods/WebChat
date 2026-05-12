@@ -1,4 +1,4 @@
-import type { ChatResponse, Task, TaskSummary } from "./types";
+import type { ChatResponse, Message, Schedule } from "./types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api";
 
@@ -19,32 +19,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function getTasks(): Promise<TaskSummary[]> {
-  return request<TaskSummary[]>("/tasks");
+export function getSchedules(): Promise<Schedule[]> {
+  return request<Schedule[]>("/schedules");
 }
 
-export function getTask(taskId: number): Promise<Task> {
-  return request<Task>(`/tasks/${taskId}`);
-}
-
-export function sendChatMessage(payload: {
-  message: string;
-  task_id?: number;
-  user_name: string;
-  manager_name: string;
-}): Promise<ChatResponse> {
-  return request<ChatResponse>("/chat", {
-    method: "POST",
-    body: JSON.stringify(payload)
+export async function deleteSchedule(scheduleId: number): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
+    method: "DELETE"
   });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || `Request failed with status ${response.status}`);
+  }
 }
 
 export async function streamChatMessage(
   payload: {
     message: string;
-    task_id?: number;
+    history: Pick<Message, "role" | "content">[];
     user_name: string;
-    manager_name: string;
   },
   handlers: {
     onStart?: () => void;
@@ -94,7 +88,12 @@ export async function streamChatMessage(
       const event = JSON.parse(payloadText) as
         | { type: "start" }
         | { type: "delta"; delta: string }
-        | { type: "done"; assistant_message: string; created_task: boolean; task: Task }
+        | {
+            type: "done";
+            assistant_message: string;
+            created_schedule: boolean;
+            schedules: Schedule[];
+          }
         | { type: "error"; detail: string };
 
       if (event.type === "start") {
@@ -104,8 +103,8 @@ export async function streamChatMessage(
       } else if (event.type === "done") {
         handlers.onDone({
           assistant_message: event.assistant_message,
-          created_task: event.created_task,
-          task: event.task
+          schedules: event.schedules,
+          created_schedule: event.created_schedule
         });
       } else if (event.type === "error") {
         handlers.onError(event.detail);
@@ -113,32 +112,4 @@ export async function streamChatMessage(
       }
     }
   }
-}
-
-export function updatePhase(
-  taskId: number,
-  phaseId: number,
-  payload: Partial<{
-    name: string;
-    description: string;
-    status: string;
-    due_date: string | null;
-    estimated_days: number;
-  }>
-): Promise<Task> {
-  return request<Task>(`/tasks/${taskId}/phases/${phaseId}`, {
-    method: "PATCH",
-    body: JSON.stringify(payload)
-  });
-}
-
-export function reportPhase(
-  taskId: number,
-  phaseId: number,
-  payload: { status: string; note: string; reported_by: string }
-): Promise<Task> {
-  return request<Task>(`/tasks/${taskId}/phases/${phaseId}/report`, {
-    method: "POST",
-    body: JSON.stringify(payload)
-  });
 }
