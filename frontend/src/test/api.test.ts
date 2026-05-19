@@ -15,10 +15,15 @@ const mockSchedule: Schedule = {
   updated_at: "2026-05-15T00:00:00Z"
 };
 
+function makeHeaders(contentType?: string) {
+  return { get: (name: string) => (name === "content-type" ? (contentType ?? null) : null) };
+}
+
 function makeFetchMock(body: unknown, status = 200) {
   return vi.fn().mockResolvedValue({
     ok: status >= 200 && status < 300,
     status,
+    headers: makeHeaders("application/json"),
     json: () => Promise.resolve(body),
     text: () => Promise.resolve(typeof body === "string" ? body : JSON.stringify(body))
   });
@@ -56,7 +61,7 @@ describe("deleteSchedule", () => {
   it("calls DELETE /schedules/:id and resolves", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({ ok: true, status: 204, text: () => Promise.resolve("") })
+      vi.fn().mockResolvedValue({ ok: true, status: 204, headers: makeHeaders(), text: () => Promise.resolve("") })
     );
     await expect(deleteSchedule(1)).resolves.toBeUndefined();
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/schedules/1"), expect.objectContaining({ method: "DELETE" }));
@@ -65,7 +70,7 @@ describe("deleteSchedule", () => {
   it("throws when the response is not ok", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({ ok: false, status: 404, text: () => Promise.resolve("Not found") })
+      vi.fn().mockResolvedValue({ ok: false, status: 404, headers: makeHeaders(), text: () => Promise.resolve("Not found") })
     );
     await expect(deleteSchedule(999)).rejects.toThrow("Not found");
   });

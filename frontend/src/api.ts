@@ -16,6 +16,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(message || `Request failed with status ${response.status}`);
   }
 
+  if (response.status === 204 || response.headers.get("content-length") === "0") {
+    return undefined as T;
+  }
+
   return response.json() as Promise<T>;
 }
 
@@ -23,15 +27,8 @@ export function getSchedules(): Promise<Schedule[]> {
   return request<Schedule[]>("/schedules");
 }
 
-export async function deleteSchedule(scheduleId: number): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
-    method: "DELETE"
-  });
-
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `Request failed with status ${response.status}`);
-  }
+export function deleteSchedule(scheduleId: number): Promise<void> {
+  return request<void>(`/schedules/${scheduleId}`, { method: "DELETE" });
 }
 
 export async function streamChatMessage(
