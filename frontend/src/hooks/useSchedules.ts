@@ -29,5 +29,5 @@ export function useSchedules() {
     }
   }
 
-  return { schedules, setSchedules, deletingId, error, setError, loadSchedules, handleDelete };
+  return { schedules, setSchedules, deletingId, error, setError, handleDelete };
 }

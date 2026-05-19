@@ -11,7 +11,7 @@ function makeGreeting(): Message {
 
 export function useStreamingChat(
   onSchedulesUpdated: (schedules: Schedule[]) => void,
-  stickToBottom: () => void
+  stickToBottom: () => void,
 ) {
   const [messages, setMessages] = useState<Message[]>([makeGreeting()]);
   const [draft, setDraft] = useState("");
@@ -48,12 +48,14 @@ export function useStreamingChat(
         },
         {
           onDelta: (delta) => setStreamingContent((prev) => prev + delta),
-          onDone: async (response) => {
+          onDone: (response) => {
             setMessages([
               ...nextMessages,
               { id: Date.now() + 1, role: "assistant", content: response.assistant_message, created_at: new Date().toISOString() }
             ]);
             setStreamingContent("");
+            // Use the schedule list from the SSE done payload directly — no
+            // extra GET needed since the backend already returns current state.
             onSchedulesUpdated(response.schedules);
           },
           onError: (detail) => setError(detail)

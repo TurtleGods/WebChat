@@ -8,7 +8,7 @@ import { useScrollToBottom } from "./hooks/useScrollToBottom";
 import { useStreamingChat } from "./hooks/useStreamingChat";
 
 function App() {
-  const { schedules, setSchedules, deletingId, error: scheduleError, setError: setScheduleError, loadSchedules, handleDelete } = useSchedules();
+  const { schedules, setSchedules, deletingId, error: scheduleError, setError: setScheduleError, handleDelete } = useSchedules();
   const { containerRef, handleScroll, stickToBottom, scrollToBottom } = useScrollToBottom();
   const {
     displayedMessages,
@@ -22,9 +22,8 @@ function App() {
     handleSubmit,
     clearConversation
   } = useStreamingChat(
-    async (updatedSchedules) => {
+    (updatedSchedules) => {
       setSchedules(updatedSchedules);
-      await loadSchedules();
     },
     stickToBottom
   );

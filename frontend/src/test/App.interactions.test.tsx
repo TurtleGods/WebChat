@@ -246,21 +246,18 @@ describe("Sending a message", () => {
     await waitFor(() => expect(screen.queryByText("first error")).not.toBeInTheDocument());
   });
 
-  it("updates the schedule list after streaming completes (reflects API state)", async () => {
-    // App calls loadSchedules() inside onDone, so the final list reflects
-    // whatever getSchedules() returns — not just the SSE payload.
-    vi.mocked(api.getSchedules)
-      .mockResolvedValueOnce([])           // initial mount
-      .mockResolvedValueOnce([baseSchedule]); // called inside onDone
+  it("updates the schedule list directly from the SSE done payload (no extra GET)", async () => {
     mockStream(["sure!"], { schedules: [baseSchedule] });
 
     const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText("目前沒有資料");
+    await renderAndSettle();
 
     await user.type(getComposer(), "create a schedule");
     await user.click(screen.getByRole("button", { name: "送出" }));
+
     expect(await screen.findByText("Team sync")).toBeInTheDocument();
+    // getSchedules is called only once (initial mount), not again after the stream.
+    expect(api.getSchedules).toHaveBeenCalledTimes(1);
   });
 });
 
